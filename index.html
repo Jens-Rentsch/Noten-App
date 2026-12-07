@@ -124,11 +124,19 @@ function germanName(it){
 const INSTR = {piano:'Klavier', flute:'Flöte', organ:'Orgel', strings:'Streicher'};
 const LEN = {short:['Kurz',1.6], mid:['Mittel',3.2], long:['Lang',6]};
 let ac = null, voices = [], soundEnd = 0;
+function setSession(type){ try{ if(navigator.audioSession) navigator.audioSession.type=type; }catch(e){} }
+setSession('playback');
 function audio(){
-  if(!ac){ const A = window.AudioContext||window.webkitAudioContext; ac = new A(); }
-  if(ac.state==='suspended') ac.resume();
+  if(!ac){
+    const A = window.AudioContext||window.webkitAudioContext; ac = new A();
+    ac.onstatechange = ()=>{ if(ac.state!=='running') ac.resume().catch(()=>{}); };
+    try{ const b=ac.createBuffer(1,1,22050), s=ac.createBufferSource(); s.buffer=b; s.connect(ac.destination); s.start(0); }catch(e){}
+  }
+  if(ac.state!=='running') ac.resume().catch(()=>{});
   return ac;
 }
+// Erste Berührung irgendwo: Audio freischalten (iOS braucht das)
+['touchend','pointerup','click'].forEach(ev=>document.addEventListener(ev,()=>{ audio(); },{passive:true}));
 function stopVoices(){
   if(!ac) return;
   const t = ac.currentTime;
@@ -146,6 +154,11 @@ function noise(a){
   const s=a.createBufferSource(); s.buffer=noiseBuf; s.loop=true; return s;
 }
 function play(m, dur){
+  const a = audio();
+  if(a.state==='running') return playNow(m,dur);
+  a.resume().then(()=>playNow(m,dur)).catch(()=>playNow(m,dur));
+}
+function playNow(m, dur){
   const a = audio(); stopVoices();
   dur = dur || LEN[cfg.len][1];
   const t = a.currentTime+0.02, f = 440*Math.pow(2,(m-69)/12);
@@ -292,7 +305,7 @@ function yin(buf, sr){
 async function startMic(){
   if(mic.on) return true;
   try{
-    const a=audio();
+    const a=audio(); setSession('play-and-record');
     mic.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     mic.src=a.createMediaStreamSource(mic.stream);
     mic.an=a.createAnalyser(); mic.an.fftSize=4096; mic.src.connect(mic.an);
@@ -305,7 +318,7 @@ function stopMic(){
   if(mic.timer) clearInterval(mic.timer); mic.timer=null;
   try{ mic.src&&mic.src.disconnect(); }catch(e){}
   try{ mic.stream&&mic.stream.getTracks().forEach(t=>t.stop()); }catch(e){}
-  mic.on=false; mic.stream=null; mic.src=null; mic.hist=[];
+  mic.on=false; mic.stream=null; mic.src=null; mic.hist=[]; setSession('playback');
 }
 function setLive(t){ const l=$('#live'); if(l && inputMode!=='voice') l.textContent=t; }
 function micTick(){
